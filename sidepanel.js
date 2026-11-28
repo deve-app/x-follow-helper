@@ -437,7 +437,7 @@ document.querySelectorAll('.tab').forEach(tab => {
   tab.onclick = () => {
     document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
     tab.classList.add('active');
-    ['clean','task','whitelist','analyze','settings'].forEach(p => {
+    ['clean','task','whitelist','analyze','zombie','settings'].forEach(p => {
       $('panel-' + p).style.display = p === tab.dataset.tab ? '' : 'none';
     });
     if (tab.dataset.tab === 'task') { pollTask(); renderHistory(); }
@@ -576,3 +576,48 @@ $('wlAddBtn').onclick = async () => {
 $('wlInput').onkeydown = (e) => { if (e.key === 'Enter') $('wlAddBtn').click(); };
 
 init();
+
+// ─── 僵尸粉清理 ─────────────────────────────────────────────
+let zombies = [];
+function renderZombies() {
+  const box = $('zList');
+  box.innerHTML = '';
+  if (!zombies.length) { box.innerHTML = '<div class="empty">' + t('zEmpty') + '</div>'; return; }
+  zombies.forEach(u => {
+    const div = document.createElement('div');
+    div.className = 'item';
+    div.style.cursor = 'default';
+    div.innerHTML = `<div class="avatar">${(u.name || u.screen_name || '?')[0]}</div>
+      <div class="info"><div class="name">${u.name || u.screen_name}</div><div class="handle">@${u.screen_name} · ${u.followers || 0}${t('folSuffix')}</div></div>
+      <button class="btn ghost" style="padding:3px 10px;font-size:11px">${t('zRemove')}</button>`;
+    div.querySelector('button').onclick = async () => {
+      div.querySelector('button').disabled = true;
+      div.querySelector('button').textContent = t('zRemoving');
+      try {
+        const r = await chrome.runtime.sendMessage({ type: 'REMOVE_ZOMBIES', ids: [u.id] });
+        if (r && r.ok) { zombies = zombies.filter(x => x.id !== u.id); renderZombies(); $('zInfo').textContent = t('zRemoved', [String(r.data.removed)]); }
+        else alert(t('zRemoveFailed') + (r?.error || ''));
+      } catch (e) { alert(t('zRemoveFailed') + String(e.message || e)); }
+    };
+    box.appendChild(div);
+  });
+  $('badgeZombie').textContent = zombies.length;
+  $('badgeZombie').style.display = zombies.length ? '' : 'none';
+}
+
+$('zScanBtn').onclick = async () => {
+  const btn = $('zScanBtn');
+  btn.disabled = true; $('zInfo').textContent = t('zScanning');
+  try {
+    const r = await chrome.runtime.sendMessage({ type: 'SCAN_ZOMBIES' });
+    if (r && r.ok) {
+      zombies = r.data;
+      $('zInfo').textContent = t('zFound', [String(zombies.length)]);
+      renderZombies();
+    } else {
+      $('zInfo').textContent = t('zScanFailed');
+      alert(t('zScanFailed') + (r?.error || ''));
+    }
+  } catch (e) { $('zInfo').textContent = t('zScanFailed'); alert(String(e.message || e)); }
+  btn.disabled = false;
+};

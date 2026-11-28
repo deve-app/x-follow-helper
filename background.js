@@ -84,6 +84,7 @@ async function apiViaContent(url, options = {}) {
 }
 
 // 带 429 退避的 API 调用（返回 { status, data }）
+let lastRateLimitedAt = 0;  // 最近一次 429 的时间戳（用于翻页自适应降速）
 async function apiFetch(url, options = {}, cfg = {}) {
   const maxRetries = cfg.maxRetries ?? 10;
   const baseMin = cfg.baseMin ?? 30000;
@@ -99,6 +100,7 @@ async function apiFetch(url, options = {}, cfg = {}) {
       continue;
     }
     if (res.status === 429) {
+      lastRateLimitedAt = Date.now();
       if (attempt++ >= maxRetries) throw new Error(t('rateLimited'));
       const wait = randomDelay(baseMin, baseMax) * attempt;
       broadcast({ type: 'rate_limited', wait });
@@ -151,7 +153,9 @@ async function fetchAllFollowing(userId, onProgress) {
     const next = json.next_cursor_str || '0';
     if (next === '0' || users.length === 0) break;
     cursor = next;
-    await sleep(randomDelay(1500, 3000));  // 翻页间隔防限流
+    // 自适应翻页间隔:最近 60s 内遇到 429 则放慢(10-15s),正常则 1.5-3s
+    const slow = (Date.now() - lastRateLimitedAt) < 60000;
+    await sleep(randomDelay(slow ? 10000 : 1500, slow ? 15000 : 3000));
   }
   return all;
 }
@@ -235,7 +239,29 @@ async function bumpDaily() {
   await setStored('dailyUnfollow', d); return d;
 }
 
-// ─── 批量取关队列（持久化 + 断点恢复）──────────────────────────────────
+// ─── 僵尸粉：抓粉丝 → 对比关注 → 返回你未关注的粉丝 ───────────────
+async function scanZombies(onProgress) {
+  const auth = await ensureAuth();
+  const followers = await fetchAllFollowers(auth.userId, n => onProgress?.(n, 'followers'));
+  const following = await fetchAllFollowing(auth.userId, n => onProgress?.(n, 'following'));
+  const followingIds = new Set(following.map(u => u.id));
+  return followers.filter(u => !followingIds.has(u.id));  // 粉丝中你没关注的 = 僵尸粉
+}
+
+// 移除僵尸粉：block + unblock（block 移除粉丝,unblock 恢复关注能力）
+async function removeZombie(userId) {
+  const body = new URLSearchParams({ user_id: userId }).toString();
+  const r1 = await apiFetch('https://x.com/i/api/1.1/blocks/create.json', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
+  });
+  if (r1.status !== 200) throw new Error(t('zombieRemoveFailed') + r1.status);
+  await sleep(randomDelay(2000, 4000));
+  const r2 = await apiFetch('https://x.com/i/api/1.1/blocks/destroy.json', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
+  });
+  return r2.status === 200;
+}
+
 let task = null; // 内存态；storage 为准
 
 async function startBatch(users, settings, tabId) {
@@ -521,6 +547,33 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         case 'GET_FOLLOWERS_LAST':
           sendResponse({ ok: true, data: await getStored('followersLast', null) });
           break;
+        case 'SCAN_ZOMBIES': {
+          chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.4 });
+          try {
+            const zombies = await scanZombies((n, stage) => broadcast({ type: 'ZOMBIES_PROGRESS', n, stage }));
+            sendResponse({ ok: true, data: zombies });
+          } catch (e) {
+            sendResponse({ ok: false, error: String(e?.message || e) });
+          }
+          break;
+        }
+        case 'REMOVE_ZOMBIES': {
+          chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.4 });
+          try {
+            const settings = await getStored('settings', null) || { intervalMs: 20000, jitterMs: 10000, dailyLimit: 100, whitelist: [] };
+            const done = [];
+            for (const id of msg.ids) {
+              await removeZombie(id);
+              done.push(id);
+              broadcast({ type: 'ZOMBIES_REMOVED', id, done: done.length, total: msg.ids.length });
+              await sleep(randomDelay(settings.intervalMs || 20000, (settings.intervalMs || 20000) + (settings.jitterMs || 10000)));
+            }
+            sendResponse({ ok: true, data: { removed: done.length } });
+          } catch (e) {
+            sendResponse({ ok: false, error: String(e?.message || e) });
+          }
+          break;
+        }
         case 'GET_SETTINGS':
           sendResponse({ ok: true, data: await getStored('settings', null) || { intervalMs: 20000, jitterMs: 10000, dailyLimit: 100, whitelist: [] } });
           break;

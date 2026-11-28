@@ -379,5 +379,38 @@
   },
   "filterHideBlue": {
     "message": "Hide verified"
+  },
+  "tabZombie": {
+    "message": "Zombies"
+  },
+  "zScan": {
+    "message": "Scan zombies"
+  },
+  "zDesc": {
+    "message": "Zombies = followers you do not follow back. Remove = block then unblock (follower removed, your following unaffected)."
+  },
+  "zEmpty": {
+    "message": "No zombies"
+  },
+  "zRemove": {
+    "message": "Remove"
+  },
+  "zRemoving": {
+    "message": "Removing…"
+  },
+  "zRemoved": {
+    "message": "Removed $1"
+  },
+  "zRemoveFailed": {
+    "message": "Remove failed:"
+  },
+  "zScanning": {
+    "message": "Scanning (followers+following, please wait)…"
+  },
+  "zFound": {
+    "message": "Found $1 zombies"
+  },
+  "zScanFailed": {
+    "message": "Scan failed:"
   }
 }

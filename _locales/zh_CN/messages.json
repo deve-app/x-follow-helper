@@ -379,5 +379,38 @@
   },
   "filterHideBlue": {
     "message": "隐藏蓝标"
+  },
+  "tabZombie": {
+    "message": "僵尸粉"
+  },
+  "zScan": {
+    "message": "扫描僵尸粉"
+  },
+  "zDesc": {
+    "message": "僵尸粉=关注了你但你未回关的粉丝。移除=拉黑再解除(粉丝被移除,不影响你关注)。"
+  },
+  "zEmpty": {
+    "message": "暂无僵尸粉"
+  },
+  "zRemove": {
+    "message": "移除"
+  },
+  "zRemoving": {
+    "message": "移除中…"
+  },
+  "zRemoved": {
+    "message": "已移除 $1 个"
+  },
+  "zRemoveFailed": {
+    "message": "移除失败:"
+  },
+  "zScanning": {
+    "message": "扫描中(粉丝+关注,耐心等待)…"
+  },
+  "zFound": {
+    "message": "发现 $1 个僵尸粉"
+  },
+  "zScanFailed": {
+    "message": "扫描失败:"
   }
 }

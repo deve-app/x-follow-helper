@@ -67,6 +67,7 @@
   <div class="tab" data-tab="task"><span data-i18n="tabTask">任务</span></div>
   <div class="tab" data-tab="whitelist"><span data-i18n="tabWhitelist">白名单</span></div>
   <div class="tab" data-tab="analyze"><span data-i18n="tabAnalyze">分析</span></div>
+  <div class="tab" data-tab="zombie"><span data-i18n="tabZombie">僵尸粉</span><span class="badge" id="badgeZombie" style="display:none">-</span></div>
   <div class="tab" data-tab="settings"><span data-i18n="tabSettings">设置</span></div>
 </div>
 
@@ -125,6 +126,18 @@
   </div>
   <div id="wlList"></div>
   <div class="hint" data-i18n="wlHint">白名单账号永远不会被取关。</div>
+</div>
+
+<!-- 分析 -->
+<div id="panel-zombie" class="panel" style="display:none">
+  <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+    <button id="zScanBtn" class="btn" style="padding:6px 14px;font-size:12px"><span data-i18n="zScan">扫描僵尸粉</span></button>
+    <span id="zInfo" style="font-size:11px;color:var(--text2)"></span>
+  </div>
+  <div style="margin-bottom:8px;font-size:11px;color:var(--text2)">
+    <span data-i18n="zDesc">僵尸粉=关注了你但你未回关的粉丝。移除=拉黑再解除(粉丝被移除,不影响你关注)。</span>
+  </div>
+  <div id="zList" class="list" style="max-height:360px;overflow-y:auto"></div>
 </div>
 
 <!-- 分析 -->
