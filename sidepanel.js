@@ -395,7 +395,7 @@ function renderItems() {
       const el = document.createElement('div');
       el.className = 'item';
       if (state.selected.has(u.id)) el.classList.add('selected');
-      const wl = state.whitelist.some(w => (typeof w === 'object' ? w.id === u.id : w === u.id)) ? t('whitelistMark') : '';
+      const wl = state.whitelist.some(w => (typeof w === 'object' ? w.id === u.id || w.screen_name === u.screen_name : w === u.id)) ? t('whitelistMark') : '';
       el.innerHTML = `
         <div class="avatar">${(u.name || '?')[0]}</div>
         <div class="info">
@@ -425,7 +425,7 @@ function updateSel() {
 
 function selectAll() {
   filteredNotFollow().slice(0, 200).forEach(u => {
-    if (!state.whitelist.some(w => (typeof w === 'object' ? w.id === u.id : w === u.id))) state.selected.add(u.id);
+    if (!state.whitelist.some(w => (typeof w === 'object' ? w.id === u.id || w.screen_name === u.screen_name : w === u.id))) state.selected.add(u.id);
   });
   renderItems();
   updateSel();
@@ -554,14 +554,19 @@ $('wlAddBtn').onclick = async () => {
       const r = await chrome.runtime.sendMessage({ type: 'RESOLVE_USER', screen_name: v });
       if (r && r.ok) {
         state.whitelist.push({ id: r.data.id, screen_name: r.data.screen_name });
-        $('wlInput').value = '';
-        await saveWl();
-        renderWhitelist();
       } else {
-        alert(t('resolveFailed') + (r?.error || t('unknown')));
+        // 解析失败（x.com 未开/登录过期等）：降级直接添加用户名，匹配时用 screen_name
+        state.whitelist.push({ id: v, screen_name: v });
       }
+      $('wlInput').value = '';
+      await saveWl();
+      renderWhitelist();
     } catch (e) {
-      alert(t('resolveFailed') + String(e.message || e));
+      // 解析异常同样降级添加
+      state.whitelist.push({ id: v, screen_name: v });
+      $('wlInput').value = '';
+      await saveWl();
+      renderWhitelist();
     }
     btn.disabled = false; btn.textContent = t('add');
   }

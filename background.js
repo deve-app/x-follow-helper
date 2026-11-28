@@ -85,9 +85,9 @@ async function apiViaContent(url, options = {}) {
 
 // 带 429 退避的 API 调用（返回 { status, data }）
 async function apiFetch(url, options = {}, cfg = {}) {
-  const maxRetries = cfg.maxRetries ?? 4;
-  const baseMin = cfg.baseMin ?? 45000;
-  const baseMax = cfg.baseMax ?? 75000;
+  const maxRetries = cfg.maxRetries ?? 10;
+  const baseMin = cfg.baseMin ?? 30000;
+  const baseMax = cfg.baseMax ?? 45000;
   let attempt = 0;
   while (true) {
     let res;
@@ -269,7 +269,7 @@ async function processQueue() {
       const user = state.queue[0];
       state.current = user;
       // 白名单检查（必须在取关之前！）
-      const isWhitelisted = (state.settings.whitelist || []).some(w => (typeof w === 'object' ? w.id === user.id : w === user.id));
+      const isWhitelisted = (state.settings.whitelist || []).some(w => (typeof w === 'object' ? w.id === user.id || w.screen_name === user.screen_name : w === user.id));
       if (isWhitelisted) {
         state.queue.shift(); state.done++;
         state.log.push({ type: 'skip', text: t('skipWl') + user.screen_name, ts: Date.now() });
