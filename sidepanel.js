@@ -310,12 +310,14 @@ function filteredNotFollow() {
   const minF = parseInt($('fMinFlw').value || '0', 10);
   const minS = parseInt($('fMinSt').value || '0', 10);
   const lang = $('fLang').value;
+  const hideBlue = $('fHideBlue').checked;
   return state.notFollow.filter(u =>
-    u.followers >= minF && u.statuses >= minS && (!lang || langOf(u) === lang));
+    u.followers >= minF && u.statuses >= minS && (!lang || langOf(u) === lang) && (!hideBlue || !u.verified));
 }
 ['fMinFlw', 'fMinSt', 'fLang'].forEach(id => {
   $(id).addEventListener('input', () => renderItems());
 });
+$('fHideBlue').addEventListener('change', () => renderItems());
 
 // ─── 粉丝变化追踪（谁取关了你）────────────────────────────────────────
 function renderTrackList(box, list, emptyText) {

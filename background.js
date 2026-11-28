@@ -143,6 +143,8 @@ async function fetchAllFollowing(userId, onProgress) {
         statuses: u.statuses_count ?? tc.tweets ?? 0,
         created_at: u.created_at || core.created_at || '',
         description: u.description || (u.profile_bio || {}).description || '',
+        // 蓝标(Verified/Premium):兼容新旧字段名
+        verified: !!(u.verified ?? u.is_blue_verified ?? u.ext_verified ?? (u.core || {}).verified ?? false),
       });
     }
     onProgress?.(all.length);
