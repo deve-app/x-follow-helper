@@ -585,7 +585,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         // ─── 自动回复模块 ────────────────────────────────────────────
         case 'GET_AUTOREPLY_SETTINGS':
-          sendResponse({ ok: true, data: await getStored('autoreply', null) || { geminiKey: '', maxUsersPerPost: 3, maxPosts: 10, dryRun: true, intervalMs: 45000, jitterMs: 30000, userTweetsOpId: '', createTweetOpId: '' } });
+          sendResponse({ ok: true, data: await getStored('autoreply', null) || { geminiKey: '', maxUsersPerPost: 3, maxPosts: 10, dryRun: true, intervalMs: 90000, jitterMs: 30000, userTweetsOpId: '', createTweetOpId: '' } });
           break;
         case 'SAVE_AUTOREPLY_SETTINGS':
           await setStored('autoreply', msg.data);
@@ -804,6 +804,14 @@ async function postReply(postId, text, createTweetOpId) {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
       });
       if (res.status === 200 && res.data?.data?.create_tweet?.tweet_results) return { ok: true, method: 'replay' };
+      // 344 权限/限流:等 45s 重试一次
+      if (res.status === 200 && JSON.stringify(res.data || {}).includes('344')) {
+        await sleep(45000);
+        const res2 = await apiFetch(url.toString(), {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+        });
+        if (res2.status === 200 && res2.data?.data?.create_tweet?.tweet_results) return { ok: true, method: 'replay-retry' };
+      }
       throw new Error('CreateTweet 重放失败(' + res.status + ') 响应:' + JSON.stringify(res.data || {}).slice(0, 200));
     }
   } catch (e) { /* 无捕获或失败,继续下一种 */ }
