@@ -787,8 +787,27 @@ async function getConversationReplies(postId, log) {
   return replies;
 }
 
-// 发回复(REST statuses/update.json 优先;GraphQL 兜底可配置)
+// 发回复(优先重放捕获的 CreateTweet 完整请求;REST 兜底)
 async function postReply(postId, text, createTweetOpId) {
+  // 方式0: 重放捕获的真实 CreateTweet URL(100% 匹配 X 请求体)
+  try {
+    const captured = await getStored('capturedCreate', null);
+    if (captured && captured.url) {
+      const url = new URL(captured.url);
+      const vars = JSON.parse(decodeURIComponent(url.searchParams.get('variables') || '{}'));
+      vars.tweet_text = text;
+      vars.reply = vars.reply || {};
+      vars.reply.in_reply_to_tweet_id = postId;
+      vars.media = vars.media || { media_entities: [], possibly_sensitive: false };
+      url.searchParams.set('variables', JSON.stringify(vars));  // set 会自动 URL 编码
+      const res = await apiFetch(url.toString(), {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      });
+      if (res.status === 200 && res.data?.data?.create_tweet?.tweet_results) return { ok: true, method: 'replay' };
+      throw new Error('CreateTweet 重放失败(' + res.status + ') 响应:' + JSON.stringify(res.data || {}).slice(0, 200));
+    }
+  } catch (e) { /* 无捕获或失败,继续下一种 */ }
+
   // 方式1: REST v1.1 update(部分账号仍可用)
   try {
     const res = await apiFetch(`https://x.com/i/api/1.1/statuses/update.json`, {
@@ -816,9 +835,7 @@ async function postReply(postId, text, createTweetOpId) {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
     });
     if (res.status === 200 && res.data?.data?.create_tweet?.tweet_results) return { ok: true, method: 'graphql' };
-    // 诊断:打印响应详情
-    console.log('[autoreply] CreateTweet 响应:', JSON.stringify(res.data || {}).slice(0, 400));
-    throw new Error('CreateTweet 失败(' + res.status + ') 响应:' + JSON.stringify(res.data || {}).slice(0, 200) + '。X 可能轮换了 operationId,请发一条真实回复让扩展自动捕获');
+    throw new Error('CreateTweet 失败(' + res.status + ') 响应:' + JSON.stringify(res.data || {}).slice(0, 200) + '。请发一条真实回复让扩展捕获');
   }
   throw new Error('回复失败: REST 不可用且未配置 CreateTweet operationId');
 }
