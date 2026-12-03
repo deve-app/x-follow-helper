@@ -719,21 +719,38 @@ async function getMyRecentPosts(userId, count, userTweetsOpId) {
 }
 
 // 拉某个帖子 conversation 的回复列表(别人回复我的)
-// 优先 REST search(conversation_id),失败返回 null 提示抓 TweetDetail
+// 用 GraphQL TweetDetail(2026 实测 operationId)
 async function getConversationReplies(postId) {
-  const q = encodeURIComponent('conversation_id:' + postId);
-  const res = await apiFetch(`https://x.com/i/api/1.1/search/tweets.json?q=${q}&count=30&tweet_mode=extended&result_type=recent&include_entities=false`, { headers: { 'x-csrf-token': (await ensureAuth()).csrf } });
-  if (res.status !== 200 || !res.data || !res.data.statuses) return null;
-  const statuses = res.data.statuses || [];
-  // 只要"别人回复这个帖子"的推文(排除帖子本体 + 排除自己的回复)
-  const replies = statuses.filter(s => String(s.in_reply_to_status_id_str) === String(postId));
-  return replies.map(s => ({
-    id: s.id_str,
-    userId: String(s.user?.id_str || ''),
-    screen_name: s.user?.screen_name || '',
-    text: s.full_text || s.text || '',
-    created_at: s.created_at,
-  }));
+  const opId = 'dQDdKtt882nl-Km98FJGSQ';
+  const variables = {
+    focalTweetId: postId, with_rux_injections: false, rankingMode: 'Relevance',
+    includePromotedContent: true, withCommunity: true,
+    withQuickPromoteEligibilityTweetFields: true, withBirdwatchNotes: true, withVoice: true,
+  };
+  const fieldToggles = '{"withPayments":false,"withDmBlocks":false,"withArticleRichContentState":true,"withArticlePlainText":false,"withArticleSummaryText":true,"withArticleVoiceOver":true,"withGrokAnalyze":false,"withDisallowedReplyControls":false}';
+  const params = new URLSearchParams({ variables: JSON.stringify(variables), features: REAL_TL_FEATURES, fieldToggles });
+  const res = await apiFetch(`https://x.com/i/api/graphql/${opId}/TweetDetail?${params}`, { headers: { 'x-csrf-token': (await ensureAuth()).csrf } });
+  if (res.status !== 200 || !res.data?.data?.threaded_conversation_with_injections_v2) return null;
+  const timeline = res.data.data.threaded_conversation_with_injections_v2;
+  const entries = (timeline.instructions || []).flatMap(i => i.entries || []);
+  const replies = [];
+  for (const e of entries) {
+    const item = e.content?.itemContent?.tweet_results?.result;
+    if (!item?.legacy) continue;
+    // 只要"直接回复该帖子"的推文(排除帖子本体)
+    if (String(item.legacy.in_reply_to_status_id_str) !== String(postId)) continue;
+    const user = item.core?.user_results?.result;
+    replies.push({
+      id: item.rest_id,
+      userId: String(user?.rest_id || user?.id || ''),
+      screen_name: user?.legacy?.screen_name || '',
+      text: item.legacy.full_text || '',
+      created_at: item.legacy.created_at || '',
+    });
+  }
+  // 按时间倒序(最新优先)
+  replies.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+  return replies;
 }
 
 // 发回复(REST statuses/update.json 优先;GraphQL 兜底可配置)
