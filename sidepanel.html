@@ -68,6 +68,7 @@
   <div class="tab" data-tab="whitelist"><span data-i18n="tabWhitelist">白名单</span></div>
   <div class="tab" data-tab="analyze"><span data-i18n="tabAnalyze">分析</span></div>
   <div class="tab" data-tab="zombie"><span data-i18n="tabZombie">僵尸粉</span><span class="badge" id="badgeZombie" style="display:none">-</span></div>
+  <div class="tab" data-tab="autoreply"><span data-i18n="tabAutoreply">自动回复</span></div>
   <div class="tab" data-tab="settings"><span data-i18n="tabSettings">设置</span></div>
 </div>
 
@@ -173,6 +174,30 @@
       <div id="anGainedList"></div>
     </div>
   </div>
+</div>
+
+<!-- 自动回复 -->
+<div id="panel-autoreply" class="panel" style="display:none">
+  <div class="task-box">
+    <div class="task-row"><span data-i18n="arGeminiKey">Gemini API Key</span><input id="arGeminiKey" type="password" placeholder="AIza... / AQ..." style="flex:1;background:var(--card2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 8px;font-size:11px;margin-left:8px"></div>
+    <div class="task-row"><span data-i18n="arRepliesPerPost">每帖回复数</span><input id="arRepliesPerPost" type="number" min="1" max="5" value="2" style="width:60px;background:var(--card2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 8px;font-size:12px"></div>
+    <div class="task-row"><span data-i18n="arMaxAge">只看最近(小时)</span><input id="arMaxAge" type="number" min="1" value="12" style="width:60px;background:var(--card2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 8px;font-size:12px"></div>
+    <div class="task-row"><span data-i18n="arReplyWin">回复窗口(分钟)</span><input id="arReplyWin" type="number" min="5" value="30" style="width:60px;background:var(--card2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 8px;font-size:12px"></div>
+    <div class="task-row"><span data-i18n="arMaxPosts">最多处理帖子</span><input id="arMaxPosts" type="number" min="1" max="50" value="10" style="width:60px;background:var(--card2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 8px;font-size:12px"></div>
+    <div class="task-row"><span data-i18n="arInterval">回复间隔(秒)</span><input id="arInterval" type="number" min="10" value="45" style="width:60px;background:var(--card2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 8px;font-size:12px"></div>
+    <div class="task-row" style="align-items:center">
+      <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px"><input id="arDryRun" type="checkbox" checked style="width:13px;height:13px;accent-color:var(--accent)"><span data-i18n="arDryRun">干跑(只生成草稿,不发布)</span></label>
+    </div>
+    <div class="task-row"><span data-i18n="arAdvanced">高级: CreateTweet operationId(可选)</span><input id="arCreateTweetOpId" type="text" placeholder="留空用 REST" style="flex:1;background:var(--card2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:4px 8px;font-size:10px;margin-left:8px"></div>
+    <div style="display:flex;gap:8px;margin-top:8px">
+      <button class="btn primary" id="arStartBtn" style="flex:1" data-i18n="arStart">测试并开始</button>
+      <button class="btn danger" id="arStopBtn" style="flex:1" data-i18n="arStop">停止</button>
+    </div>
+    <div class="status-msg" id="arStatus"></div>
+  </div>
+  <div class="list-head" style="margin-top:12px"><span data-i18n="arLog">日志</span><a id="arClearLog" data-i18n="arClear">清空</a></div>
+  <div class="task-log" id="arLog" style="max-height:300px"></div>
+  <div class="hint" data-i18n="arHint">自动回复你最近发的帖子。安全节奏: 45s+抖动。建议先用干跑看效果。</div>
 </div>
 
 <!-- 设置 -->

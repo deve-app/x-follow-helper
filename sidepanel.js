@@ -437,7 +437,7 @@ document.querySelectorAll('.tab').forEach(tab => {
   tab.onclick = () => {
     document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
     tab.classList.add('active');
-    ['clean','task','whitelist','analyze','zombie','settings'].forEach(p => {
+    ['clean','task','whitelist','analyze','zombie','autoreply','settings'].forEach(p => {
       $('panel-' + p).style.display = p === tab.dataset.tab ? '' : 'none';
     });
     if (tab.dataset.tab === 'task') { pollTask(); renderHistory(); }
@@ -621,3 +621,75 @@ $('zScanBtn').onclick = async () => {
   } catch (e) { $('zInfo').textContent = t('zScanFailed'); alert(String(e.message || e)); }
   btn.disabled = false;
 };
+
+// ─── 自动回复 ─────────────────────────────────────────────────────────
+async function loadAutoreplySettings() {
+  const r = await chrome.runtime.sendMessage({ type: 'GET_AUTOREPLY_SETTINGS' });
+  if (r && r.ok) {
+    $('arGeminiKey').value = r.data.geminiKey || '';
+    $('arRepliesPerPost').value = r.data.repliesPerPost ?? 2;
+    $('arMaxAge').value = r.data.maxAgeHours ?? 12;
+    $('arReplyWin').value = r.data.replyWithinMinutes ?? 30;
+    $('arMaxPosts').value = r.data.maxPosts ?? 10;
+    $('arInterval').value = Math.round((r.data.intervalMs || 45000) / 1000);
+    $('arDryRun').checked = !!r.data.dryRun;
+    $('arCreateTweetOpId').value = r.data.createTweetOpId || '';
+  }
+}
+
+function arLog(msg, cls = '') {
+  const log = $('arLog');
+  const div = document.createElement('div');
+  div.className = cls;
+  div.textContent = msg;
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+}
+
+function bindAutoreply() {
+  $('arStartBtn').onclick = async () => {
+    const key = $('arGeminiKey').value.trim();
+    if (!key) { arLog('请先填写 Gemini API Key', 'err'); return; }
+    const settings = {
+      geminiKey: key,
+      repliesPerPost: parseInt($('arRepliesPerPost').value) || 2,
+      maxAgeHours: parseInt($('arMaxAge').value) || 12,
+      replyWithinMinutes: parseInt($('arReplyWin').value) || 30,
+      maxPosts: parseInt($('arMaxPosts').value) || 10,
+      dryRun: $('arDryRun').checked,
+      intervalMs: (parseInt($('arInterval').value) || 45) * 1000,
+      jitterMs: 30000,
+      createTweetOpId: $('arCreateTweetOpId').value.trim() || '',
+    };
+    await chrome.runtime.sendMessage({ type: 'SAVE_AUTOREPLY_SETTINGS', data: settings });
+    $('arStatus').textContent = '运行中...';
+    $('arStartBtn').disabled = true;
+    const test = await chrome.runtime.sendMessage({ type: 'TEST_GEMINI', key });
+    if (test && test.ok) {
+      arLog('✅ Gemini Key 有效,开始处理...', 'ok');
+    } else {
+      arLog('⚠ Gemini Key 无效!', 'err');
+      $('arStartBtn').disabled = false;
+      return;
+    }
+    const r = await chrome.runtime.sendMessage({ type: 'START_AUTOREPLY', settings });
+    if (!r || !r.ok) arLog('❌ ' + (r?.error || '运行失败'), 'err');
+    $('arStartBtn').disabled = false;
+    $('arStatus').textContent = r?.ok ? '完成' : '';
+  };
+
+  $('arStopBtn').onclick = async () => {
+    await chrome.runtime.sendMessage({ type: 'STOP_AUTOREPLY' });
+    arLog('已请求停止', 'skip');
+  };
+
+  $('arClearLog').onclick = () => { $('arLog').innerHTML = ''; };
+}
+
+bindAutoreply();
+loadAutoreplySettings();
+
+// 自动回复日志广播
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg.type === 'AUTOREPLY_LOG') arLog(msg.log);
+});

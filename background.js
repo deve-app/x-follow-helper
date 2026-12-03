@@ -12,6 +12,8 @@ const t = (k, subs) => chrome.i18n.getMessage(k, subs) || k;
 let authTokens = null;   // { csrf, userId, cookie }
 let authTabId = null;    // 提供令牌/API 代理的 x.com 标签页
 let running = false;
+let autoreplyRunning = false;   // 自动回复运行中
+let autoreplyStop = false;      // 请求停止
 
 // ─── 存储 ────────────────────────────────────────────────────────────
 function getStored(key, fb = null) {
@@ -581,6 +583,37 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           await setStored('settings', msg.data);
           sendResponse({ ok: true });
           break;
+        // ─── 自动回复模块 ────────────────────────────────────────────
+        case 'GET_AUTOREPLY_SETTINGS':
+          sendResponse({ ok: true, data: await getStored('autoreply', null) || { geminiKey: '', repliesPerPost: 2, maxAgeHours: 12, maxPosts: 10, replyWithinMinutes: 30, dryRun: true, intervalMs: 45000, jitterMs: 30000 } });
+          break;
+        case 'SAVE_AUTOREPLY_SETTINGS':
+          await setStored('autoreply', msg.data);
+          sendResponse({ ok: true });
+          break;
+        case 'START_AUTOREPLY':
+          chrome.alarms.create(KEEPALIVE_ALARM, { periodInMinutes: 0.4 });
+          try {
+            const result = await runAutoReply(msg.settings, (log) => broadcast({ type: 'AUTOREPLY_LOG', log }));
+            sendResponse({ ok: true, data: result });
+          } catch (e) {
+            sendResponse({ ok: false, error: String(e?.message || e) });
+          } finally {
+            chrome.alarms.clear(KEEPALIVE_ALARM);
+          }
+          break;
+        case 'STOP_AUTOREPLY':
+          autoreplyStop = true;
+          sendResponse({ ok: true });
+          break;
+        case 'GET_AUTOREPLY_STATUS':
+          sendResponse({ ok: true, data: { running: autoreplyRunning } });
+          break;
+        case 'TEST_GEMINI': {
+          const ok = await testGemini(msg.key);
+          sendResponse({ ok, data: ok });
+          break;
+        }
         default:
           sendResponse({ ok: false, error: t('unknownMsg') + msg.type });
       }
@@ -590,3 +623,171 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   })();
   return true;
 });
+
+// ─── 自动回复模块 ────────────────────────────────────────────────────────
+// 用途:拉自己的最新帖子 → Gemini Flash Lite 生成回复 → 发布(或 dry-run)
+// 接口:优先 REST v1.1(无需 operationId),失败提示用 GraphQL
+
+const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
+const GEMINI_MODEL = 'gemini-flash-lite-latest';
+const AR_STATE_KEY = 'autoreplyState';   // { replied: {postId: time}, done: 0 }
+
+async function testGemini(apiKey) {
+  if (!apiKey) return false;
+  try {
+    const resp = await fetch(`${GEMINI_ENDPOINT}/${GEMINI_MODEL}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+      body: JSON.stringify({ contents: [{ parts: [{ text: 'hi' }] }], generationConfig: { maxOutputTokens: 10 } }),
+    });
+    return resp.ok;
+  } catch (e) { return false; }
+}
+
+async function geminiGenerate(apiKey, postText, n, maxlen) {
+  if (!apiKey) throw new Error('请先填写 Gemini API Key');
+  const prompt = `你是 D.Life(会回话的 AI 日记 app)的运营账号 @Dlife2026 的社区回复助手。
+规则:
+1. 回复要短(≤${maxlen} 字符),像真实用户随手评论,不要 AI 味、不用 emoji 开头、不喊口号
+2. 紧扣帖子内容,可以补充观点、提问、或分享一个真实感受
+3. 每次给 ${n} 条不同角度的回复,语气自然、略有差异,不要重复
+4. 纯回复文本,不要引号、不要编号、不要 Markdown 列表;每条之间用换行符分隔
+5. 不要提"AI 生成"、不要自夸、不要带链接
+
+帖子内容:
+${postText.slice(0, 500)}`;
+  const resp = await fetch(`${GEMINI_ENDPOINT}/${GEMINI_MODEL}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-goog-api-key': apiKey },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.9, maxOutputTokens: maxlen * n + 100 },
+    }),
+  });
+  if (!resp.ok) throw new Error('Gemini 调用失败: HTTP ' + resp.status);
+  const d = await resp.json();
+  const text = d?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+  return text.split('\n').map(s => s.trim()).filter(s => s && s.length <= maxlen).slice(0, n);
+}
+
+// 拉自己最近帖子(REST user_timeline,优先;失败走 GraphQL 提示)
+async function getMyRecentPosts(userId, count) {
+  const res = await apiFetch(`https://x.com/i/api/1.1/statuses/user_timeline.json?user_id=${userId}&count=${count}&include_rts=false&tweet_mode=extended`, { headers: { 'x-csrf-token': (await ensureAuth()).csrf } });
+  if (res.status !== 200) {
+    // REST 可能被禁 → 提示抓取 GraphQL operationId
+    throw new Error('拉帖子接口失败(' + res.status + ')。请在 Chrome DevTools 抓 UserTweets 请求,把 operationId 填入设置(高级)。');
+  }
+  const tweets = (res.data || []).map(t => ({ id: t.id_str, text: t.full_text || t.text || '', created_at: t.created_at, reply_count: (t.public_metrics || {}).reply_count || 0 }));
+  return tweets;
+}
+
+// 查某个帖子 conversation 的最新回复时间(30 分钟内有人回 = 有互动)
+// 用 REST search 按 conversation_id 搜,取最新一条回复的 created_at(排除帖子本身)
+async function getConversationLatestReply(postId) {
+  const q = encodeURIComponent('conversation_id:' + postId);
+  const res = await apiFetch(`https://x.com/i/api/1.1/search/tweets.json?q=${q}&count=20&tweet_mode=extended&result_type=recent&include_entities=false`, { headers: { 'x-csrf-token': (await ensureAuth()).csrf } });
+  if (res.status !== 200 || !res.data || !res.data.statuses) return null;
+  const statuses = res.data.statuses || [];
+  // 找最新一条"别人回复"的推文(排除帖子本体)
+  const replies = statuses.filter(s => String(s.id_str) !== String(postId) && s.in_reply_to_status_id_str === String(postId));
+  if (!replies.length) return null;
+  return replies[0].created_at;  // search result_type=recent 已按时间倒序
+}
+
+// 发回复(REST statuses/update.json 优先;GraphQL 兜底可配置)
+async function postReply(postId, text, createTweetOpId) {
+  // 方式1: REST v1.1 update(部分账号仍可用)
+  try {
+    const res = await apiFetch(`https://x.com/i/api/1.1/statuses/update.json`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: `status=${encodeURIComponent(text)}&in_reply_to_status_id=${postId}`,
+    });
+    if (res.status === 200 && res.data && !res.data.errors) return { ok: true, method: 'rest' };
+  } catch (e) { /* fallthrough */ }
+
+  // 方式2: GraphQL CreateTweet(需要 operationId)
+  if (createTweetOpId) {
+    const variables = {
+      tweet_text: text, dark: false, media: { media_entities: [], possibly_sensitive: false },
+      semantic_annotation_ids: [], reply: { exclude_reply_user_ids: [], in_reply_to_tweet_id: postId },
+      withDownvotePerspective: false, withReactionsMetadata: false, withReactionsPerspective: false,
+      withSuperFollowsTweetFields: false, withSuperfollows: false, withCommunity: false,
+      withQuickPromoteEligibilityTweetFields: true, withArticleRichContent: false,
+      withDisallowedReplyControls: false, withTweetUnmentionControl: false,
+      withEditControl: false, withEditPerspective: false, withUserResults: false,
+    };
+    const params = new URLSearchParams({ variables: JSON.stringify(variables), features: '{}', fieldToggles: '{}' });
+    const res = await apiFetch(`https://x.com/i/api/graphql/${createTweetOpId}/CreateTweet?${params}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    });
+    if (res.status === 200 && res.data?.data?.create_tweet?.tweet_results) return { ok: true, method: 'graphql' };
+    throw new Error('CreateTweet 失败(' + res.status + ')。检查 operationId 或尝试抓包更新');
+  }
+  throw new Error('回复失败: REST 不可用且未配置 CreateTweet operationId');
+}
+
+// 主流程:拉帖子 → 过滤 → 生成 → 发布
+async function runAutoReply(settings, log) {
+  const auth = await ensureAuth();
+  const userId = settings.userId || auth.userId;
+  if (!userId) throw new Error('未获取到用户 ID');
+  const st = await getStored(AR_STATE_KEY, null) || { replied: {} };
+  autoreplyRunning = true;
+  autoreplyStop = false;
+  try {
+    log('拉取最近帖子...');
+    const posts = await getMyRecentPosts(userId, settings.maxPosts || 10);
+    log(`拉到 ${posts.length} 条帖子`);
+    const now = Date.now();
+    // 第一轮:基本过滤(已回复/太旧)
+    const base = posts.filter(p => {
+      if (st.replied[p.id]) return false;
+      if (settings.maxAgeHours) {
+        const age = now - new Date(p.created_at).getTime();
+        if (age > settings.maxAgeHours * 3600 * 1000) return false;
+      }
+      return true;
+    });
+    // 第二轮:只留"30 分钟内别人有回复"的帖子(有互动才值得回)
+    const replyWinMs = (settings.replyWithinMinutes || 30) * 60 * 1000;
+    const candidates = [];
+    for (const p of base.slice(0, settings.maxPosts || 10)) {
+      const lastReplyAt = await getConversationLatestReply(p.id);
+      if (!lastReplyAt) { log(`跳过(无回复): ${p.text.slice(0, 40)}...`); continue; }
+      const replyAge = now - new Date(lastReplyAt).getTime();
+      if (replyAge > replyWinMs) { log(`跳过(回复已超 ${settings.replyWithinMinutes || 30} 分钟): ${p.text.slice(0, 40)}...`); continue; }
+      candidates.push(p);
+      log(`候选(30 分钟内有回复): ${p.text.slice(0, 40)}...`);
+    }
+    log(`候选 ${candidates.length} 条(已回 ${Object.keys(st.replied).length})`);
+    if (candidates.length === 0) { log('没有需要回复的帖子'); return { processed: 0, replied: 0 }; }
+
+    let replied = 0;
+    for (const post of candidates.slice(0, settings.maxPosts || 10)) {
+      if (autoreplyStop) { log('已停止'); break; }
+      log(`生成回复: ${post.text.slice(0, 60)}...`);
+      const replies = await geminiGenerate(settings.geminiKey, post.text, settings.repliesPerPost || 2, 250);
+      if (!replies.length) { log('生成失败,跳过'); continue; }
+      for (const r of replies) {
+        if (autoreplyStop) break;
+        if (settings.dryRun) {
+          log(`[草稿] ${r.slice(0, 60)}`);
+        } else {
+          const rr = await postReply(post.id, r, settings.createTweetOpId);
+          log(`[${rr.ok ? '已发' : '失败'}] ${r.slice(0, 60)}`);
+          replied++;
+        }
+        // 防封节奏
+        await sleep(randomDelay(settings.intervalMs || 45000, (settings.intervalMs || 45000) + (settings.jitterMs || 30000)));
+      }
+      st.replied[post.id] = new Date().toISOString();
+      await setStored(AR_STATE_KEY, st);
+    }
+    log(`完成: 回复 ${replied} 条(干跑 ${settings.dryRun ? '是' : '否'})`);
+    return { processed: candidates.length, replied };
+  } finally {
+    autoreplyRunning = false;
+  }
+}
+
