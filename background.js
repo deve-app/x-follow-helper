@@ -585,7 +585,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         // ─── 自动回复模块 ────────────────────────────────────────────
         case 'GET_AUTOREPLY_SETTINGS':
-          sendResponse({ ok: true, data: await getStored('autoreply', null) || { geminiKey: '', repliesPerPost: 2, maxAgeHours: 12, maxPosts: 10, replyWithinMinutes: 30, dryRun: true, intervalMs: 45000, jitterMs: 30000, userTweetsOpId: '', createTweetOpId: '' } });
+          sendResponse({ ok: true, data: await getStored('autoreply', null) || { geminiKey: '', maxUsersPerPost: 3, maxPosts: 10, dryRun: true, intervalMs: 45000, jitterMs: 30000, userTweetsOpId: '', createTweetOpId: '' } });
           break;
         case 'SAVE_AUTOREPLY_SETTINGS':
           await setStored('autoreply', msg.data);
@@ -718,17 +718,22 @@ async function getMyRecentPosts(userId, count, userTweetsOpId) {
   return tweets;
 }
 
-// 查某个帖子 conversation 的最新回复时间(30 分钟内有人回 = 有互动)
-// 用 REST search 按 conversation_id 搜,取最新一条回复的 created_at(排除帖子本身)
-async function getConversationLatestReply(postId) {
+// 拉某个帖子 conversation 的回复列表(别人回复我的)
+// 优先 REST search(conversation_id),失败返回 null 提示抓 TweetDetail
+async function getConversationReplies(postId) {
   const q = encodeURIComponent('conversation_id:' + postId);
-  const res = await apiFetch(`https://x.com/i/api/1.1/search/tweets.json?q=${q}&count=20&tweet_mode=extended&result_type=recent&include_entities=false`, { headers: { 'x-csrf-token': (await ensureAuth()).csrf } });
+  const res = await apiFetch(`https://x.com/i/api/1.1/search/tweets.json?q=${q}&count=30&tweet_mode=extended&result_type=recent&include_entities=false`, { headers: { 'x-csrf-token': (await ensureAuth()).csrf } });
   if (res.status !== 200 || !res.data || !res.data.statuses) return null;
   const statuses = res.data.statuses || [];
-  // 找最新一条"别人回复"的推文(排除帖子本体)
-  const replies = statuses.filter(s => String(s.id_str) !== String(postId) && s.in_reply_to_status_id_str === String(postId));
-  if (!replies.length) return null;
-  return replies[0].created_at;  // search result_type=recent 已按时间倒序
+  // 只要"别人回复这个帖子"的推文(排除帖子本体 + 排除自己的回复)
+  const replies = statuses.filter(s => String(s.in_reply_to_status_id_str) === String(postId));
+  return replies.map(s => ({
+    id: s.id_str,
+    userId: String(s.user?.id_str || ''),
+    screen_name: s.user?.screen_name || '',
+    text: s.full_text || s.text || '',
+    created_at: s.created_at,
+  }));
 }
 
 // 发回复(REST statuses/update.json 优先;GraphQL 兜底可配置)
@@ -764,64 +769,76 @@ async function postReply(postId, text, createTweetOpId) {
   throw new Error('回复失败: REST 不可用且未配置 CreateTweet operationId');
 }
 
-// 主流程:拉帖子 → 过滤 → 生成 → 发布
+// 主流程:拉自己帖子 → 找别人回复 → 回复最新的 3 个新回复者(每人 1 条)
 async function runAutoReply(settings, log) {
   const auth = await ensureAuth();
   const userId = settings.userId || auth.userId;
   if (!userId) throw new Error('未获取到用户 ID');
-  const st = await getStored(AR_STATE_KEY, null) || { replied: {} };
+  const st = await getStored(AR_STATE_KEY, null) || { replied: {} };  // { postId: { userId: {text,time} } }
   autoreplyRunning = true;
   autoreplyStop = false;
+  const maxUsersPerPost = settings.maxUsersPerPost || 3;
   try {
     log('拉取最近帖子...');
     const posts = await getMyRecentPosts(userId, settings.maxPosts || 10, settings.userTweetsOpId || DEFAULT_USER_TWEETS_OP);
     log(`拉到 ${posts.length} 条帖子`);
     const now = Date.now();
-    // 第一轮:基本过滤(已回复/太旧)
-    const base = posts.filter(p => {
-      if (st.replied[p.id]) return false;
-      if (settings.maxAgeHours) {
-        const age = now - new Date(p.created_at).getTime();
-        if (age > settings.maxAgeHours * 3600 * 1000) return false;
-      }
-      return true;
-    });
-    // 第二轮:只留"30 分钟内别人有回复"的帖子(有互动才值得回)
-    const replyWinMs = (settings.replyWithinMinutes || 30) * 60 * 1000;
-    const candidates = [];
-    for (const p of base.slice(0, settings.maxPosts || 10)) {
-      const lastReplyAt = await getConversationLatestReply(p.id);
-      if (!lastReplyAt) { log(`跳过(无回复): ${p.text.slice(0, 40)}...`); continue; }
-      const replyAge = now - new Date(lastReplyAt).getTime();
-      if (replyAge > replyWinMs) { log(`跳过(回复已超 ${settings.replyWithinMinutes || 30} 分钟): ${p.text.slice(0, 40)}...`); continue; }
-      candidates.push(p);
-      log(`候选(30 分钟内有回复): ${p.text.slice(0, 40)}...`);
-    }
-    log(`候选 ${candidates.length} 条(已回 ${Object.keys(st.replied).length})`);
-    if (candidates.length === 0) { log('没有需要回复的帖子'); return { processed: 0, replied: 0 }; }
+    // 过滤:帖子未处理过(有新回复者的候选)
+    const candidates = posts.filter(p => !st.replied[p.id]);
+    log(`候选帖子 ${candidates.length} 条(已处理 ${Object.keys(st.replied).length})`);
+    if (candidates.length === 0) { log('没有需要处理的帖子'); return { processed: 0, replied: 0 }; }
 
     let replied = 0;
     for (const post of candidates.slice(0, settings.maxPosts || 10)) {
       if (autoreplyStop) { log('已停止'); break; }
-      log(`生成回复: ${post.text.slice(0, 60)}...`);
-      const replies = await geminiGenerate(settings.geminiKey, post.text, settings.repliesPerPost || 2, 250);
-      if (!replies.length) { log('生成失败,跳过'); continue; }
-      for (const r of replies) {
+      log(`\n📄 帖子: ${post.text.slice(0, 50)}...`);
+      // 拉回复列表
+      let replies = await getConversationReplies(post.id);
+      if (replies === null) {
+        log('❌ 拉回复失败(search 接口不可用),需要抓 TweetDetail operationId', 'err');
+        continue;
+      }
+      if (!replies.length) { log('  ⏭ 暂无回复'); continue; }
+      // 排除:自己的回复 + 已回复过的用户
+      const newReplies = replies.filter(r => String(r.userId) !== String(userId) && !(st.replied[post.id] || {})[r.userId]);
+      if (!newReplies.length) { log(`  ⏭ 没有新回复者(共 ${replies.length} 条回复)`); continue; }
+      // 最新 3 个回复者(按时间倒序,去重)
+      const seen = new Set();
+      const topUsers = [];
+      for (const r of newReplies) {
+        if (seen.has(r.userId)) continue;
+        seen.add(r.userId);
+        topUsers.push(r);
+        if (topUsers.length >= maxUsersPerPost) break;
+      }
+      log(`  🎯 新回复者 ${topUsers.length} 个: ${topUsers.map(r => '@' + r.screen_name).join(', ')}`);
+
+      if (!st.replied[post.id]) st.replied[post.id] = {};
+      for (const r of topUsers) {
         if (autoreplyStop) break;
+        log(`  ✍ 回复 @${r.screen_name}(${r.text.slice(0, 40)}...)`);
+        const gen = await geminiGenerate(settings.geminiKey, `我的帖子:\n${post.text.slice(0, 300)}\n\n对方回复:\n${r.text.slice(0, 300)}`, 1, 250);
+        const text = gen[0];
+        if (!text) { log('    ⚠ 生成失败,跳过'); continue; }
         if (settings.dryRun) {
-          log(`[草稿] ${r.slice(0, 60)}`);
+          log(`    [草稿] ${text.slice(0, 60)}`);
+          st.replied[post.id][r.userId] = { text, time: new Date().toISOString(), dryRun: true };
         } else {
-          const rr = await postReply(post.id, r, settings.createTweetOpId);
-          log(`[${rr.ok ? '已发' : '失败'}] ${r.slice(0, 60)}`);
-          replied++;
+          const rr = await postReply(r.id, text, settings.createTweetOpId);  // 回复对方那条回复
+          if (rr.ok) {
+            log(`    [已发] ${text.slice(0, 60)}`);
+            st.replied[post.id][r.userId] = { text, time: new Date().toISOString() };
+            replied++;
+          } else {
+            log(`    [失败] ${rr.error || ''}`, 'err');
+          }
         }
+        await setStored(AR_STATE_KEY, st);
         // 防封节奏
         await sleep(randomDelay(settings.intervalMs || 45000, (settings.intervalMs || 45000) + (settings.jitterMs || 30000)));
       }
-      st.replied[post.id] = new Date().toISOString();
-      await setStored(AR_STATE_KEY, st);
     }
-    log(`完成: 回复 ${replied} 条(干跑 ${settings.dryRun ? '是' : '否'})`);
+    log(`\n完成: 回复 ${replied} 条(干跑 ${settings.dryRun ? '是' : '否'})`);
     return { processed: candidates.length, replied };
   } finally {
     autoreplyRunning = false;

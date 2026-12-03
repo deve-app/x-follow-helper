@@ -627,9 +627,7 @@ async function loadAutoreplySettings() {
   const r = await chrome.runtime.sendMessage({ type: 'GET_AUTOREPLY_SETTINGS' });
   if (r && r.ok) {
     $('arGeminiKey').value = r.data.geminiKey || '';
-    $('arRepliesPerPost').value = r.data.repliesPerPost ?? 2;
-    $('arMaxAge').value = r.data.maxAgeHours ?? 12;
-    $('arReplyWin').value = r.data.replyWithinMinutes ?? 30;
+    $('arMaxUsers').value = r.data.maxUsersPerPost ?? 3;
     $('arMaxPosts').value = r.data.maxPosts ?? 10;
     $('arInterval').value = Math.round((r.data.intervalMs || 45000) / 1000);
     $('arDryRun').checked = !!r.data.dryRun;
@@ -653,9 +651,7 @@ function bindAutoreply() {
     if (!key) { arLog('请先填写 Gemini API Key', 'err'); return; }
     const settings = {
       geminiKey: key,
-      repliesPerPost: parseInt($('arRepliesPerPost').value) || 2,
-      maxAgeHours: parseInt($('arMaxAge').value) || 12,
-      replyWithinMinutes: parseInt($('arReplyWin').value) || 30,
+      maxUsersPerPost: parseInt($('arMaxUsers').value) || 3,
       maxPosts: parseInt($('arMaxPosts').value) || 10,
       dryRun: $('arDryRun').checked,
       intervalMs: (parseInt($('arInterval').value) || 45) * 1000,
