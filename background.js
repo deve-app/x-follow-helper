@@ -585,7 +585,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         // ─── 自动回复模块 ────────────────────────────────────────────
         case 'GET_AUTOREPLY_SETTINGS':
-          sendResponse({ ok: true, data: await getStored('autoreply', null) || { geminiKey: '', maxUsersPerPost: 3, maxPosts: 10, dryRun: true, intervalMs: 90000, jitterMs: 30000, userTweetsOpId: '', createTweetOpId: '' } });
+          sendResponse({ ok: true, data: await getStored('autoreply', null) || { geminiKey: '', maxUsersPerPost: 3, maxPosts: 10, maxReplyCount: 10, dryRun: true, intervalMs: 90000, jitterMs: 30000, userTweetsOpId: '', createTweetOpId: '' } });
           break;
         case 'SAVE_AUTOREPLY_SETTINGS':
           await setStored('autoreply', msg.data);
@@ -870,6 +870,13 @@ async function runAutoReply(settings, log) {
       if (!rp) return true;
       const real = Object.values(rp).filter(r => !r.dryRun);
       return real.length === 0;
+    }).filter(p => {
+      // 只处理"刚开始有回复"的帖子(回复数少的);热闹的帖子跳过
+      if (settings.maxReplyCount && (p.reply_count || 0) > settings.maxReplyCount) {
+        log(`⏭ 跳过(回复太多 ${p.reply_count} 条): ${p.text.slice(0, 40)}...`);
+        return false;
+      }
+      return true;
     });
     log(`候选帖子 ${candidates.length} 条(已处理 ${Object.keys(st.replied).length})`);
     if (candidates.length === 0) { log('没有需要处理的帖子'); return { processed: 0, replied: 0 }; }

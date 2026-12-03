@@ -628,8 +628,9 @@ async function loadAutoreplySettings() {
   if (r && r.ok) {
     $('arGeminiKey').value = r.data.geminiKey || '';
     $('arMaxUsers').value = r.data.maxUsersPerPost ?? 3;
+    $('arMaxReplyCount').value = r.data.maxReplyCount ?? 10;
     $('arMaxPosts').value = r.data.maxPosts ?? 10;
-    $('arInterval').value = Math.round((r.data.intervalMs || 45000) / 1000);
+    $('arInterval').value = Math.round((r.data.intervalMs || 90000) / 1000);
     $('arDryRun').checked = !!r.data.dryRun;
     $('arUserTweetsOpId').value = r.data.userTweetsOpId || '';
     $('arCreateTweetOpId').value = r.data.createTweetOpId || '';
@@ -652,9 +653,10 @@ function bindAutoreply() {
     const settings = {
       geminiKey: key,
       maxUsersPerPost: parseInt($('arMaxUsers').value) || 3,
+      maxReplyCount: parseInt($('arMaxReplyCount').value) || 10,
       maxPosts: parseInt($('arMaxPosts').value) || 10,
       dryRun: $('arDryRun').checked,
-      intervalMs: (parseInt($('arInterval').value) || 45) * 1000,
+      intervalMs: (parseInt($('arInterval').value) || 90) * 1000,
       jitterMs: 30000,
       userTweetsOpId: $('arUserTweetsOpId').value.trim() || '',
       createTweetOpId: $('arCreateTweetOpId').value.trim() || '',
