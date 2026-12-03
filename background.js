@@ -631,6 +631,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 const GEMINI_MODEL = 'gemini-flash-lite-latest';
 const AR_STATE_KEY = 'autoreplyState';   // { replied: {postId: time}, done: 0 }
+// X 2026 真实 UserOriginalsTimeline operationId + features(从抓包 URL 提取)
+const DEFAULT_USER_TWEETS_OP = 'ZFKu1DFS63hgrkLzR3Hsdw';
+const REAL_TL_FEATURES = '{"rweb_video_screen_enabled":false,"rweb_cashtags_enabled":true,"profile_label_improvements_pcf_label_in_post_enabled":true,"responsive_web_profile_redirect_enabled":true,"rweb_tipjar_consumption_enabled":false,"verified_phone_label_enabled":false,"creator_subscriptions_tweet_preview_api_enabled":true,"responsive_web_graphql_timeline_navigation_enabled":true,"premium_content_api_read_enabled":false,"communities_web_enable_tweet_community_results_fetch":true,"c9s_tweet_anatomy_moderator_badge_enabled":true,"responsive_web_grok_analyze_button_fetch_trends_enabled":false,"responsive_web_grok_analyze_post_followups_enabled":true,"rweb_cashtags_composer_attachment_enabled":true,"responsive_web_jetfuel_frame":true,"rweb_sports_post_context_enabled":true,"x_elections_post_context_enabled":true,"responsive_web_grok_share_attachment_enabled":true,"responsive_web_grok_annotations_enabled":true,"articles_preview_enabled":true,"responsive_web_edit_tweet_api_enabled":true,"rweb_conversational_replies_downvote_enabled":false,"graphql_is_translatable_rweb_tweet_is_translatable_enabled":true,"view_counts_everywhere_api_enabled":true,"longform_notetweets_consumption_enabled":true,"responsive_web_twitter_article_tweet_consumption_enabled":true,"content_disclosure_indicator_enabled":true,"content_disclosure_ai_generated_indicator_enabled":true,"responsive_web_grok_show_grok_translated_post":true,"responsive_web_grok_analysis_button_from_backend":true,"post_ctas_fetch_enabled":true,"freedom_of_speech_not_reach_fetch_enabled":true,"standardized_nudges_misinfo":true,"tweet_with_visibility_results_prefer_gql_limited_actions_policy_enabled":true,"longform_notetweets_rich_text_read_enabled":true,"longform_notetweets_inline_media_enabled":false,"responsive_web_nested_quote_preview_enabled":true,"responsive_web_grok_image_annotation_enabled":true,"responsive_web_grok_imagine_annotation_enabled":true,"responsive_web_made_on_x_label_enabled":false,"responsive_web_grok_community_note_auto_translation_is_enabled":true,"responsive_web_enhance_cards_enabled":false}';
 
 async function testGemini(apiKey) {
   if (!apiKey) return false;
@@ -685,11 +688,11 @@ async function getMyRecentPosts(userId, count, userTweetsOpId) {
   } catch (e) { /* DOM 提取失败,继续 API */ }
   if (userTweetsOpId) {
     const variables = {
-      userId, count, includePromotedContent: false,
+      userId, count, includePromotedContent: true,
       withQuickPromoteEligibilityTweetFields: true, withVoice: true, withVideos: true,
     };
-    const params = new URLSearchParams({ variables: JSON.stringify(variables), features: '{}', fieldToggles: '{}' });
-    const res = await apiFetch(`https://x.com/i/api/graphql/${userTweetsOpId}/UserTweets?${params}`, { headers: { 'x-csrf-token': (await ensureAuth()).csrf } });
+    const params = new URLSearchParams({ variables: JSON.stringify(variables), features: REAL_TL_FEATURES, fieldToggles: '{}' });
+    const res = await apiFetch(`https://x.com/i/api/graphql/${userTweetsOpId}/UserOriginalsTimeline?${params}`, { headers: { 'x-csrf-token': (await ensureAuth()).csrf } });
     if (res.status === 200 && res.data?.data?.user?.result?.timeline) {
       const entries = res.data.data.user.result.timeline.timeline?.instructions || [];
       const tweets = [];
@@ -704,7 +707,7 @@ async function getMyRecentPosts(userId, count, userTweetsOpId) {
       }
       return tweets;
     }
-    throw new Error('UserTweets 接口失败(' + res.status + ')。检查 operationId 是否正确');
+    throw new Error('UserOriginalsTimeline 接口失败(' + res.status + ')。检查 operationId 是否正确');
   }
   const res = await apiFetch(`https://x.com/i/api/1.1/statuses/user_timeline.json?user_id=${userId}&count=${count}&include_rts=false&tweet_mode=extended`, { headers: { 'x-csrf-token': (await ensureAuth()).csrf } });
   if (res.status !== 200) {
@@ -771,7 +774,7 @@ async function runAutoReply(settings, log) {
   autoreplyStop = false;
   try {
     log('拉取最近帖子...');
-    const posts = await getMyRecentPosts(userId, settings.maxPosts || 10, settings.userTweetsOpId || '');
+    const posts = await getMyRecentPosts(userId, settings.maxPosts || 10, settings.userTweetsOpId || DEFAULT_USER_TWEETS_OP);
     log(`拉到 ${posts.length} 条帖子`);
     const now = Date.now();
     // 第一轮:基本过滤(已回复/太旧)
