@@ -868,7 +868,8 @@ async function runAutoReply(settings, log) {
     const candidates = posts.filter(p => {
       const rp = st.replied[p.id];
       if (!rp) return true;
-      const real = Object.values(rp).filter(r => !r.dryRun);
+      if (rp.__skipped) return false;  // 我已回复过,跳过
+      const real = Object.values(rp).filter(r => typeof r === 'object' && !r.dryRun);
       return real.length === 0;
     }).filter(p => {
       // 只处理"刚开始有回复"的帖子(回复数少的);热闹的帖子跳过
@@ -892,6 +893,14 @@ async function runAutoReply(settings, log) {
         continue;
       }
       if (!replies.length) { log('  ⏭ 暂无回复'); continue; }
+      // 我是否已经回复过该帖(参与过讨论就不再自动回)
+      const myReplies = replies.filter(r => String(r.userId) === String(userId));
+      if (myReplies.length > 0) {
+        log(`  ⏭ 我已回复过该帖(${myReplies.length} 条),跳过`);
+        st.replied[post.id] = st.replied[post.id] || { __skipped: true };
+        await setStored(AR_STATE_KEY, st);
+        continue;
+      }
       // 排除:自己的回复 + 已正式回复过的用户(干跑记录忽略)
       const newReplies = replies.filter(r => {
         if (String(r.userId) === String(userId)) return false;
