@@ -768,11 +768,13 @@ async function getConversationReplies(postId, log) {
   for (const item of allTweets) {
     // 只要"直接回复该帖子"的推文(排除帖子本体)
     if (String(item.legacy.in_reply_to_status_id_str) !== String(postId)) continue;
-    const user = item.core?.user_results?.result;
+    // user 结构多路径兼容
+    const user = item.core?.user_results?.result || item.user_results?.result || {};
+    const userLegacy = user.legacy || {};
     replies.push({
       id: item.rest_id,
-      userId: String(user?.rest_id || user?.id || ''),
-      screen_name: user?.legacy?.screen_name || '',
+      userId: String(user?.rest_id || user?.id_str || user?.id || ''),
+      screen_name: userLegacy?.screen_name || user?.screen_name || '',
       text: item.legacy.full_text || '',
       created_at: item.legacy.created_at || '',
     });
@@ -830,8 +832,13 @@ async function runAutoReply(settings, log) {
     const posts = await getMyRecentPosts(userId, settings.maxPosts || 10, settings.userTweetsOpId || DEFAULT_USER_TWEETS_OP);
     log(`拉到 ${posts.length} 条帖子`);
     const now = Date.now();
-    // 过滤:帖子未处理过(有新回复者的候选)
-    const candidates = posts.filter(p => !st.replied[p.id]);
+    // 过滤:帖子未处理过(只有正式回复过的才算;干跑记录忽略)
+    const candidates = posts.filter(p => {
+      const rp = st.replied[p.id];
+      if (!rp) return true;
+      const real = Object.values(rp).filter(r => !r.dryRun);
+      return real.length === 0;
+    });
     log(`候选帖子 ${candidates.length} 条(已处理 ${Object.keys(st.replied).length})`);
     if (candidates.length === 0) { log('没有需要处理的帖子'); return { processed: 0, replied: 0 }; }
 
@@ -846,8 +853,12 @@ async function runAutoReply(settings, log) {
         continue;
       }
       if (!replies.length) { log('  ⏭ 暂无回复'); continue; }
-      // 排除:自己的回复 + 已回复过的用户
-      const newReplies = replies.filter(r => String(r.userId) !== String(userId) && !(st.replied[post.id] || {})[r.userId]);
+      // 排除:自己的回复 + 已正式回复过的用户(干跑记录忽略)
+      const newReplies = replies.filter(r => {
+        if (String(r.userId) === String(userId)) return false;
+        const prev = (st.replied[post.id] || {})[r.userId];
+        return !prev || prev.dryRun;
+      });
       if (!newReplies.length) { log(`  ⏭ 没有新回复者(共 ${replies.length} 条回复)`); continue; }
       // 最新 3 个回复者(按时间倒序,去重)
       const seen = new Set();
@@ -869,7 +880,7 @@ async function runAutoReply(settings, log) {
         if (!text) { log('    ⚠ 生成失败,跳过'); continue; }
         if (settings.dryRun) {
           log(`    [草稿] ${text.slice(0, 60)}`);
-          st.replied[post.id][r.userId] = { text, time: new Date().toISOString(), dryRun: true };
+          // 干跑不记录状态(正式跑还能再处理)
         } else {
           const rr = await postReply(r.id, text, settings.createTweetOpId);  // 回复对方那条回复
           if (rr.ok) {
@@ -880,7 +891,7 @@ async function runAutoReply(settings, log) {
             log(`    [失败] ${rr.error || ''}`, 'err');
           }
         }
-        await setStored(AR_STATE_KEY, st);
+        if (!settings.dryRun) await setStored(AR_STATE_KEY, st);
         // 防封节奏
         await sleep(randomDelay(settings.intervalMs || 45000, (settings.intervalMs || 45000) + (settings.jitterMs || 30000)));
       }
