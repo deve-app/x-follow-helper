@@ -720,7 +720,7 @@ async function getMyRecentPosts(userId, count, userTweetsOpId) {
 
 // 拉某个帖子 conversation 的回复列表(别人回复我的)
 // 用 GraphQL TweetDetail(2026 实测 operationId)
-async function getConversationReplies(postId) {
+async function getConversationReplies(postId, log) {
   const opId = 'dQDdKtt882nl-Km98FJGSQ';
   const variables = {
     focalTweetId: postId, with_rux_injections: false, rankingMode: 'Relevance',
@@ -730,9 +730,13 @@ async function getConversationReplies(postId) {
   const fieldToggles = '{"withPayments":false,"withDmBlocks":false,"withArticleRichContentState":true,"withArticlePlainText":false,"withArticleSummaryText":true,"withArticleVoiceOver":true,"withGrokAnalyze":false,"withDisallowedReplyControls":false}';
   const params = new URLSearchParams({ variables: JSON.stringify(variables), features: REAL_TL_FEATURES, fieldToggles });
   const res = await apiFetch(`https://x.com/i/api/graphql/${opId}/TweetDetail?${params}`, { headers: { 'x-csrf-token': (await ensureAuth()).csrf } });
-  if (res.status !== 200 || !res.data?.data?.threaded_conversation_with_injections_v2) return null;
+  if (res.status !== 200 || !res.data?.data?.threaded_conversation_with_injections_v2) {
+    if (log) log('  [诊断] TweetDetail status=' + res.status + ' 响应:' + JSON.stringify(res.data || {}).slice(0, 150));
+    return null;
+  }
   const timeline = res.data.data.threaded_conversation_with_injections_v2;
   const entries = (timeline.instructions || []).flatMap(i => i.entries || []);
+  if (log) log('  [诊断] TweetDetail 返回 entries=' + entries.length);
   const replies = [];
   for (const e of entries) {
     const item = e.content?.itemContent?.tweet_results?.result;
@@ -748,6 +752,7 @@ async function getConversationReplies(postId) {
       created_at: item.legacy.created_at || '',
     });
   }
+  if (log) log('  [诊断] 直接回复数=' + replies.length + (replies.length ? ':' + replies.slice(0, 3).map(r => '@' + r.screen_name).join(',') : ''));
   // 按时间倒序(最新优先)
   replies.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
   return replies;
@@ -810,7 +815,7 @@ async function runAutoReply(settings, log) {
       if (autoreplyStop) { log('已停止'); break; }
       log(`\n📄 帖子: ${post.text.slice(0, 50)}...`);
       // 拉回复列表
-      let replies = await getConversationReplies(post.id);
+      let replies = await getConversationReplies(post.id, log);
       if (replies === null) {
         log('❌ 拉回复失败(search 接口不可用),需要抓 TweetDetail operationId', 'err');
         continue;
