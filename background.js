@@ -816,7 +816,9 @@ async function postReply(postId, text, createTweetOpId) {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
     });
     if (res.status === 200 && res.data?.data?.create_tweet?.tweet_results) return { ok: true, method: 'graphql' };
-    throw new Error('CreateTweet 失败(' + res.status + ')。X 可能轮换了 operationId,请发一条真实回复让扩展自动捕获');
+    // 诊断:打印响应详情
+    console.log('[autoreply] CreateTweet 响应:', JSON.stringify(res.data || {}).slice(0, 400));
+    throw new Error('CreateTweet 失败(' + res.status + ') 响应:' + JSON.stringify(res.data || {}).slice(0, 200) + '。X 可能轮换了 operationId,请发一条真实回复让扩展自动捕获');
   }
   throw new Error('回复失败: REST 不可用且未配置 CreateTweet operationId');
 }
