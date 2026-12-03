@@ -737,10 +737,20 @@ async function getConversationReplies(postId, log) {
   const timeline = res.data.data.threaded_conversation_with_injections_v2;
   const entries = (timeline.instructions || []).flatMap(i => i.entries || []);
   if (log) log('  [诊断] TweetDetail 返回 entries=' + entries.length);
-  const replies = [];
+  // 收集所有 tweet(顶层 + items 嵌套)
+  const allTweets = [];
   for (const e of entries) {
     const item = e.content?.itemContent?.tweet_results?.result;
-    if (!item?.legacy) continue;
+    if (item?.legacy) allTweets.push(item);
+    const items = e.content?.items || [];
+    for (const it of items) {
+      const ti = it.item?.itemContent?.tweet_results?.result;
+      if (ti?.legacy) allTweets.push(ti);
+    }
+  }
+  if (log) log('  [诊断] 收集到 tweet 数=' + allTweets.length);
+  const replies = [];
+  for (const item of allTweets) {
     // 只要"直接回复该帖子"的推文(排除帖子本体)
     if (String(item.legacy.in_reply_to_status_id_str) !== String(postId)) continue;
     const user = item.core?.user_results?.result;
