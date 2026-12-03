@@ -690,4 +690,20 @@ loadAutoreplySettings();
 // 自动回复日志广播
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === 'AUTOREPLY_LOG') arLog(msg.log);
+  if (msg.type === 'CAPTURED_CREATE' && msg.data) {
+    arLog(`📡 捕获到发推接口: ${msg.data.opName} (opId: ${msg.data.opId})`, 'ok');
+    const el = $('arCreateTweetOpId');
+    if (el) el.value = msg.data.opId;
+  }
 });
+
+// 启动时检查已捕获的 CreateTweet
+(async () => {
+  try {
+    const stored = await chrome.storage.local.get('capturedCreate');
+    if (stored.capturedCreate) {
+      $('arCreateTweetOpId').value = stored.capturedCreate.opId || '';
+      arLog(`📡 已保存发推接口: ${stored.capturedCreate.opName} (opId: ${stored.capturedCreate.opId})`, 'ok');
+    }
+  } catch (e) { /* ignore */ }
+})();

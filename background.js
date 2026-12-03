@@ -628,6 +628,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // 用途:拉自己的最新帖子 → Gemini Flash Lite 生成回复 → 发布(或 dry-run)
 // 接口:优先 REST v1.1(无需 operationId),失败提示用 GraphQL
 
+// 自动捕获发推接口 URL(webRequest 只读监听,用户发回复时抓 CreateTweet)
+chrome.webRequest.onBeforeRequest.addListener(
+  (details) => {
+    if (details.url.includes('/api/graphql/')) {
+      const m = details.url.match(/\/api\/graphql\/([^/]+)\/(Create\w+)\?/);
+      if (m) {
+        const capture = { opId: m[1], opName: m[2], url: details.url };
+        chrome.storage.local.set({ capturedCreate: capture });
+        broadcast({ type: 'CAPTURED_CREATE', data: capture });
+      }
+    }
+  },
+  { urls: ['https://x.com/i/api/graphql/*'] }
+);
+
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models';
 const GEMINI_MODEL = 'gemini-flash-lite-latest';
 const AR_STATE_KEY = 'autoreplyState';   // { replied: {postId: time}, done: 0 }
