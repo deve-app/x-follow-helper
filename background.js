@@ -585,7 +585,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           break;
         // ─── 自动回复模块 ────────────────────────────────────────────
         case 'GET_AUTOREPLY_SETTINGS':
-          sendResponse({ ok: true, data: await getStored('autoreply', null) || { geminiKey: '', repliesPerPost: 2, maxAgeHours: 12, maxPosts: 10, replyWithinMinutes: 30, dryRun: true, intervalMs: 45000, jitterMs: 30000 } });
+          sendResponse({ ok: true, data: await getStored('autoreply', null) || { geminiKey: '', repliesPerPost: 2, maxAgeHours: 12, maxPosts: 10, replyWithinMinutes: 30, dryRun: true, intervalMs: 45000, jitterMs: 30000, userTweetsOpId: '', createTweetOpId: '' } });
           break;
         case 'SAVE_AUTOREPLY_SETTINGS':
           await setStored('autoreply', msg.data);
@@ -670,8 +670,31 @@ ${postText.slice(0, 500)}`;
   return text.split('\n').map(s => s.trim()).filter(s => s && s.length <= maxlen).slice(0, n);
 }
 
-// 拉自己最近帖子(REST user_timeline,优先;失败走 GraphQL 提示)
-async function getMyRecentPosts(userId, count) {
+// 拉自己最近帖子(优先 GraphQL UserTweets,需 operationId;REST 兜底)
+async function getMyRecentPosts(userId, count, userTweetsOpId) {
+  if (userTweetsOpId) {
+    const variables = {
+      userId, count, includePromotedContent: false,
+      withQuickPromoteEligibilityTweetFields: true, withVoice: true, withVideos: true,
+    };
+    const params = new URLSearchParams({ variables: JSON.stringify(variables), features: '{}', fieldToggles: '{}' });
+    const res = await apiFetch(`https://x.com/i/api/graphql/${userTweetsOpId}/UserTweets?${params}`, { headers: { 'x-csrf-token': (await ensureAuth()).csrf } });
+    if (res.status === 200 && res.data?.data?.user?.result?.timeline) {
+      const entries = res.data.data.user.result.timeline.timeline?.instructions || [];
+      const tweets = [];
+      for (const inst of entries) {
+        if (inst.type !== 'TimelineAddEntries') continue;
+        for (const e of inst.entries || []) {
+          const tweet = e.content?.itemContent?.tweet_results?.result;
+          if (tweet && tweet.legacy && tweet.legacy.full_text) {
+            tweets.push({ id: tweet.rest_id, text: tweet.legacy.full_text, created_at: tweet.legacy.created_at, reply_count: (tweet.legacy.public_metrics || {}).reply_count || 0 });
+          }
+        }
+      }
+      return tweets;
+    }
+    throw new Error('UserTweets 接口失败(' + res.status + ')。检查 operationId 是否正确');
+  }
   const res = await apiFetch(`https://x.com/i/api/1.1/statuses/user_timeline.json?user_id=${userId}&count=${count}&include_rts=false&tweet_mode=extended`, { headers: { 'x-csrf-token': (await ensureAuth()).csrf } });
   if (res.status !== 200) {
     // REST 可能被禁 → 提示抓取 GraphQL operationId
@@ -737,7 +760,7 @@ async function runAutoReply(settings, log) {
   autoreplyStop = false;
   try {
     log('拉取最近帖子...');
-    const posts = await getMyRecentPosts(userId, settings.maxPosts || 10);
+    const posts = await getMyRecentPosts(userId, settings.maxPosts || 10, settings.userTweetsOpId || '');
     log(`拉到 ${posts.length} 条帖子`);
     const now = Date.now();
     // 第一轮:基本过滤(已回复/太旧)

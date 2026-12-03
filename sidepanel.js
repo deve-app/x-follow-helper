@@ -633,6 +633,7 @@ async function loadAutoreplySettings() {
     $('arMaxPosts').value = r.data.maxPosts ?? 10;
     $('arInterval').value = Math.round((r.data.intervalMs || 45000) / 1000);
     $('arDryRun').checked = !!r.data.dryRun;
+    $('arUserTweetsOpId').value = r.data.userTweetsOpId || '';
     $('arCreateTweetOpId').value = r.data.createTweetOpId || '';
   }
 }
@@ -659,6 +660,7 @@ function bindAutoreply() {
       dryRun: $('arDryRun').checked,
       intervalMs: (parseInt($('arInterval').value) || 45) * 1000,
       jitterMs: 30000,
+      userTweetsOpId: $('arUserTweetsOpId').value.trim() || '',
       createTweetOpId: $('arCreateTweetOpId').value.trim() || '',
     };
     await chrome.runtime.sendMessage({ type: 'SAVE_AUTOREPLY_SETTINGS', data: settings });
