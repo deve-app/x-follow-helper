@@ -98,6 +98,8 @@
     const posts = [];
     const seen = new Set();
     document.querySelectorAll('article').forEach(art => {
+      // 跳过"我回复别人的"回复帖
+      if (art.innerText.includes('Replying to') || art.innerText.includes('正在回复')) return;
       // 提取 tweet id(链接中的 status/<id>)
       const link = art.querySelector('a[href*="/status/"]');
       if (!link) return;

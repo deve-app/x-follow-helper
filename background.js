@@ -718,6 +718,8 @@ async function getMyRecentPosts(userId, count, userTweetsOpId) {
         for (const e of inst.entries || []) {
           const tweet = e.content?.itemContent?.tweet_results?.result;
           if (tweet && tweet.legacy && tweet.legacy.full_text) {
+            // 只处理我发的主帖(跳过"我回复别人的"回复帖)
+            if (tweet.legacy.in_reply_to_status_id_str) continue;
             tweets.push({ id: tweet.rest_id, text: tweet.legacy.full_text, created_at: tweet.legacy.created_at, reply_count: (tweet.legacy.public_metrics || {}).reply_count || 0 });
           }
         }
