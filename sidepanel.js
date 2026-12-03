@@ -692,6 +692,7 @@ chrome.runtime.onMessage.addListener((msg) => {
   if (msg.type === 'AUTOREPLY_LOG') arLog(msg.log);
   if (msg.type === 'CAPTURED_CREATE' && msg.data) {
     arLog(`📡 捕获到发推接口: ${msg.data.opName} (opId: ${msg.data.opId})`, 'ok');
+    arLog(`   URL: ${msg.data.url.slice(0, 400)}`, 'ok');
     const el = $('arCreateTweetOpId');
     if (el) el.value = msg.data.opId;
   }
