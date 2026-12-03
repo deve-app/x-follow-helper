@@ -93,6 +93,38 @@
   // 令牌可能轮换，定期刷新
   setInterval(sendTokens, 30000);
 
+  // 从当前 x.com 页面 DOM 提取帖子(用户主页打开时用,无需 API)
+  function extractPostsFromDom() {
+    const posts = [];
+    const seen = new Set();
+    document.querySelectorAll('article').forEach(art => {
+      // 提取 tweet id(链接中的 status/<id>)
+      const link = art.querySelector('a[href*="/status/"]');
+      if (!link) return;
+      const m = link.getAttribute('href').match(/\/status\/(\d+)/);
+      if (!m || seen.has(m[1])) return;
+      seen.add(m[1]);
+      const id = m[1];
+      // 帖子文本
+      const textEl = art.querySelector('[data-testid="tweetText"]');
+      const text = textEl ? textEl.innerText : '';
+      if (!text) return;
+      // 时间
+      const timeEl = art.querySelector('time');
+      const created_at = timeEl ? timeEl.getAttribute('datetime') : '';
+      // 回复数
+      let reply_count = 0;
+      const replyBtns = art.querySelectorAll('[data-testid="reply"]');
+      if (replyBtns.length) {
+        const n = replyBtns[0].getAttribute('aria-label') || '';
+        const nm = n.match(/(\d+)/);
+        if (nm) reply_count = parseInt(nm[1]) || 0;
+      }
+      posts.push({ id, text, created_at, reply_count });
+    });
+    return posts;
+  }
+
   // 响应 background 的令牌请求 + API 代理请求
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (msg.type === 'REQUEST_TOKENS') {
@@ -102,6 +134,8 @@
     } else if (msg.type === 'API_FETCH') {
       handleApiFetch(msg).then(sendResponse).catch(e => sendResponse({ ok: false, error: String(e?.message || e) }));
       return true; // 异步响应
+    } else if (msg.type === 'EXTRACT_POSTS') {
+      sendResponse({ ok: true, data: extractPostsFromDom() });
     }
   });
 

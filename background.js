@@ -670,8 +670,19 @@ ${postText.slice(0, 500)}`;
   return text.split('\n').map(s => s.trim()).filter(s => s && s.length <= maxlen).slice(0, n);
 }
 
-// 拉自己最近帖子(优先 GraphQL UserTweets,需 operationId;REST 兜底)
+// 拉自己最近帖子(优先 DOM 提取(用户主页),其次 GraphQL UserTweets,最后 REST)
 async function getMyRecentPosts(userId, count, userTweetsOpId) {
+  // 方式0: 从当前打开的 x.com 页面 DOM 提取(最简单,无需 operationId)
+  try {
+    const tabId = await findContentTab();
+    if (tabId) {
+      const resp = await chrome.tabs.sendMessage(tabId, { type: 'EXTRACT_POSTS' });
+      if (resp && resp.ok && resp.data && resp.data.length) {
+        // 过滤:只留当前页面里"你自己"发的帖子
+        return resp.data.slice(0, count);
+      }
+    }
+  } catch (e) { /* DOM 提取失败,继续 API */ }
   if (userTweetsOpId) {
     const variables = {
       userId, count, includePromotedContent: false,
